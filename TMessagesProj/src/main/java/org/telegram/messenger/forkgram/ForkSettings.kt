@@ -152,8 +152,8 @@ object ForkSettings {
         BoolOption("bluetoothCallControls", ForkSettingsActivity.ID_BLUETOOTH_CALL_CONTROLS, false),
         BoolOption("hideBottomButton", ForkSettingsActivity.ID_HIDE_BOTTOM_BUTTON, false),
         StringOption(
-            "forkCustomTitle", ForkSettingsActivity.ID_CUSTOM_TITLE, "Fork Client",
-            writeFn = { raw -> raw.trim().ifEmpty { "Fork Client" } }),
+            "forkCustomTitle", ForkSettingsActivity.ID_CUSTOM_TITLE, "LGEGRAM",
+            writeFn = { raw -> raw.trim().ifEmpty { "LGEGRAM" } }),
         IntOption("avatarCorners", ForkSettingsActivity.ID_AVATAR_CORNERS, 0, readFn = AndroidUtilities::avatarCornersType),
 
         BoolOption("syncPins", ForkSettingsActivity.ID_SYNC_PINS, true),

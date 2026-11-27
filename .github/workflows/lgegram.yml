@@ -1,0 +1,107 @@
+name: Build LGEGRAM
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lgegram-build
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: nttld/setup-ndk@6a7e9c5494a25c4842ca1011f710300132eacd94 # v1.4.2
+        with:
+          ndk-version: r27c
+          link-to-sdk: true
+      - name: Install native build tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.2.12479018'
+          sudo apt update
+          sudo apt -y install ninja-build meson nasm gperf pkg-config unzip
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          rustup toolchain install 1.96.1 -t aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - name: Check Telegram API keys
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_HASH: ${{ secrets.APP_HASH }}
+        run: |
+          if [[ -z "$APP_ID" || -z "$APP_HASH" ]]; then
+            echo "::error::Add APP_ID and APP_HASH in Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+      - name: Assemble unsigned APK
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_HASH: ${{ secrets.APP_HASH }}
+        run: |
+          {
+            printf '\nDUMMY_CONST=0\norg.gradle.workers.max=1\n'
+            printf 'ADDITIONAL_BUILD_NUMBER=0\n'
+            printf 'USER_REPO=%s\nCHECK_UPDATES=0\n' "$GITHUB_REPOSITORY"
+            printf 'APP_ID=%s\nAPP_HASH=%s\n' "$APP_ID" "$APP_HASH"
+            printf 'USER_ID_OWNER=\nUPDATE_CHANNEL_USERNAME=\n'
+            printf 'LASTFM_API_KEY=\nLASTFM_API_SECRET=\n'
+          } >> gradle.properties
+          ./gradlew :TMessagesProj_App:assembleAfatRelease -PunsignedCiRelease=true
+      - name: Sign APK
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -f -P 16 4 TMessagesProj_App/build/outputs/apk/afat/release/app.apk "$RUNNER_TEMP/aligned.apk"
+          umask 077
+          keystore="$RUNNER_TEMP/release.keystore"
+          if [[ -n "$RELEASE_KEYSTORE_BASE64" ]]; then
+            echo "Signing with your own release key"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          else
+            echo "::warning::RELEASE_KEYSTORE_BASE64 not set - signing with the public test key"
+            cp TMessagesProj/config/test.keystore "$keystore"
+            ALIAS_NAME=telegramtest
+            ALIAS_PASS=ILRvukMS1XoArnMbCmdMeu3RDigo
+            KEYSTORE_PASS=ILRvukMS1XoArnMbCmdMeu3RDigo
+          fi
+          mkdir -p out
+          KEYSTORE_PASS="$KEYSTORE_PASS" ALIAS_PASS="$ALIAS_PASS" "$tools/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$ALIAS_NAME" \
+            --ks-pass env:KEYSTORE_PASS --key-pass env:ALIAS_PASS \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --out out/LGEGRAM.apk "$RUNNER_TEMP/aligned.apk"
+          rm -f "$keystore"
+          "$tools/apksigner" verify out/LGEGRAM.apk
+      - name: Upload APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: LGEGRAM-apk
+          path: out/LGEGRAM.apk
+          if-no-files-found: error
+          retention-days: 30
